@@ -1,0 +1,68 @@
+name: Synchronize Client Repository
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '**'
+
+  delete:
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-repository-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: ${{ vars.MIRROR_REPOSITORY != '' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Configure SSH authentication
+        env:
+          MIRROR_SSH_KEY: ${{ secrets.MIRROR_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$MIRROR_SSH_KEY" > ~/.ssh/mirror_key
+          chmod 600 ~/.ssh/mirror_key
+
+          ssh-keyscan -t ed25519 github.com > ~/.ssh/known_hosts
+
+          ssh-keygen -lf ~/.ssh/known_hosts | \
+            grep -F 'SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU'
+
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Clone source repository
+        env:
+          SOURCE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --bare \
+            "https://x-access-token:${SOURCE_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            source.git
+
+          git -C source.git remote remove origin
+
+      - name: Synchronize client repository
+        env:
+          MIRROR_REPOSITORY: ${{ vars.MIRROR_REPOSITORY }}
+          GIT_SSH_COMMAND: ssh -i ~/.ssh/mirror_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+        run: |
+          cd source.git
+
+          git push --prune "$MIRROR_REPOSITORY" \
+            '+refs/heads/*:refs/heads/*' \
+            '+refs/tags/*:refs/tags/*'
+
+      - name: Remove SSH private key
+        if: always()
+        run: |
+          rm -f ~/.ssh/mirror_key
